@@ -1,6 +1,6 @@
 # ConnectAnnounce
 
-ConnectAnnounce is a SourceMod plugin designed to announce player connections with customizable messages. It supports threaded queries to prevent server freeze and integrates with HLstatsX for additional player information.
+ConnectAnnounce is a SourceMod plugin designed to announce player connections with customizable messages. It supports threaded queries to prevent server freeze and integrates with HLstatsX or PulseStats for additional player information.
 
 > [!IMPORTANT]
 > For versions 3.5.0: If you are using an older version of the plugin, please perform the migration by [following the provided steps](#migration).
@@ -14,6 +14,7 @@ ConnectAnnounce is a SourceMod plugin designed to announce player connections wi
   - Connect extension
   - Sourcebans++
   - HLStatsX
+  - [PulseStats](https://github.com/PulseStats/PulseStats) (`pulsestats_core`, 1.2.0 or newer)
   - EntWatch 4 (`entWatch-core`)
   - KbRestrict
 
@@ -48,7 +49,12 @@ sm_connect_announce_authid_type "1"
 
 // Set the HLstatsX database configuration name (Server game code used for hlstatsx)
 sm_connect_announce_hlstatsx_table "css-ze"
+
+// Take the {RANK} from PulseStats? (falls back to HLstatsX, if enabled, while PulseStats is not ready)
+sm_connect_announce_pulsestats "0"
 ```
+
+With `sm_connect_announce_pulsestats 1`, the rank comes from PulseStats when its core plugin is loaded and connected to the daemon: the position in the stat the server ranks players by, the same ranking as `!top` and the website. A player who hides their rank, or who has no value yet, gets no rank. When PulseStats is not loaded, not connected, or does not answer within 5 seconds, the rank comes from HLstatsX if `sm_connect_announce_hlstatsx` is enabled, otherwise the message is shown without a rank.
 
 **You can configured the player connect message like you want in** `addons/sourcemod/configs/connect_announce/settings.cfg`
 
@@ -58,7 +64,7 @@ These variables can be used in `addons/sourcemod/configs/connect_announce/settin
 
 - `{PLAYERTYPE}` - Categorizes players based on their role or behavior in the server.
 
-- `{RANK}` - Tracks player rankings.
+- `{RANK}` - Player rank, from PulseStats or HLstatsX. [See cvars: `sm_connect_announce_pulsestats`, `sm_connect_announce_hlstatsx`]
 
 - `{NOSTEAM}` - Specifically handles players who are not connected via NoSteam.
 

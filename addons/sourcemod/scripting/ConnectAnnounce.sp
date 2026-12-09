@@ -10,6 +10,7 @@
 #tryinclude <KnockbackRestrict>
 #tryinclude <sourcebanschecker>
 #tryinclude <PlayerManager>
+#tryinclude <pulsestats>
 #define REQUIRE_PLUGIN
 
 #pragma newdecls required
@@ -24,6 +25,8 @@
 #define MAX_SQL_QUERY_LENGTH 1024
 #define MAX_CHAT_LENGTH      256
 #define MAX_SAYTEXT2_LENGTH  249
+// The connect message waits for the rank: when PulseStats has not answered by then, it goes on without it
+#define PULSESTATS_RANK_TIMEOUT 5.0
 
 bool g_bLate = false;
 
@@ -52,6 +55,7 @@ ConVar g_hCvar_BanFormat;
 ConVar g_hCvar_AuthIdType;
 ConVar g_hCvar_HLXGameSv;
 ConVar g_hCvar_DBConnectDelay;
+ConVar g_hCvar_UsePulseStats;
 
 char g_sJoinMessageTemplate[MAX_CHAT_LENGTH * 2] = "";
 char g_sClientJoinMessage[MAXPLAYERS + 1][MAX_CHAT_LENGTH];
@@ -77,6 +81,11 @@ bool g_bNative_SbChecker_Bans = false;
 bool g_bNative_SbChecker_Comms = false;
 bool g_bNative_SbChecker_Mutes = false;
 bool g_bNative_SbChecker_Gags = false;
+bool g_bPulseStats = false;
+bool g_bNative_PulseStats = false;
+
+// Id of the PulseStats rank request a client's connect message waits for (0 = none)
+int g_iPulseStatsRequest[MAXPLAYERS + 1];
 
 //----------------------------------------------------------------------------------------------------
 // Purpose:
@@ -86,7 +95,7 @@ public Plugin myinfo =
 	name        = "Connect Announce",
 	author      = "Neon + Botox + maxime1907 + .Rushaway",
 	description = "Connect Announcer",
-	version     = "2.6.8",
+	version     = "2.7.0",
 	url         = ""
 }
 
@@ -112,6 +121,7 @@ public void OnPluginStart()
 	g_hCvar_AuthIdType	= CreateConVar("sm_connect_announce_authid_type", "1", "AuthID type used for connect messages [0 = Engine, 1 = Steam2, 2 = Steam3, 3 = Steam64]", FCVAR_NONE, true, 0.0, true, 3.0);
 	g_hCvar_HLXGameSv	= CreateConVar("sm_connect_announce_hlstatsx_table", "css-ze", "Server game code used for hlstatsx", FCVAR_NONE, true, 0.0, false, 0.0);
 	g_hCvar_DBConnectDelay = CreateConVar("sm_connect_announce_db_connect_delay", "0.0", "Delay in seconds before connecting to the database (0.0 = instant, max 60.0)", FCVAR_NONE, true, 0.0, true, 60.0);
+	g_hCvar_UsePulseStats = CreateConVar("sm_connect_announce_pulsestats", "0", "Take the {RANK} from PulseStats? (falls back to HLstatsX, if enabled, while PulseStats is not ready)", FCVAR_NONE, true, 0.0, true, 1.0);
 
 	//Note: Backend will always use Steam2 AuthID for SQL storage
 
@@ -141,6 +151,7 @@ public void OnAllPluginsLoaded()
 	g_bEntWatch = LibraryExists("entWatch-core");
 	g_bKbRestrict = LibraryExists("KnockbackRestrict");
 	g_bSbChecker = LibraryExists("sourcechecker++");
+	g_bPulseStats = LibraryExists("pulsestats");
 
 	VerifyNatives();
 }
@@ -177,6 +188,11 @@ void HandleLibraryChange(const char[] name, bool isAdded = false)
 		g_bSbChecker = isAdded;
 		VerifyNative_SbChecker();
 	}
+	else if (strcmp(name, "pulsestats", false) == 0)
+	{
+		g_bPulseStats = isAdded;
+		VerifyNative_PulseStats();
+	}
 }
 
 stock void VerifyNatives()
@@ -185,6 +201,7 @@ stock void VerifyNatives()
 	VerifyNative_EntWatch();
 	VerifyNative_KbRestrict();
 	VerifyNative_SbChecker();
+	VerifyNative_PulseStats();
 }
 
 stock void VerifyNative_PlayerManager()
@@ -208,6 +225,16 @@ stock void VerifyNative_SbChecker()
 	g_bNative_SbChecker_Comms = g_bSbChecker && CanTestFeatures() && GetFeatureStatus(FeatureType_Native, "SBPP_CheckerGetClientsComms") == FeatureStatus_Available;
 	g_bNative_SbChecker_Mutes = g_bSbChecker && CanTestFeatures() && GetFeatureStatus(FeatureType_Native, "SBPP_CheckerGetClientsMutes") == FeatureStatus_Available;
 	g_bNative_SbChecker_Gags = g_bSbChecker && CanTestFeatures() && GetFeatureStatus(FeatureType_Native, "SBPP_CheckerGetClientsGags") == FeatureStatus_Available;
+}
+
+stock void VerifyNative_PulseStats()
+{
+	// PulseStatsJson came with PulseStats 1.2: an older core has the library but not these natives
+	g_bNative_PulseStats = g_bPulseStats && CanTestFeatures()
+		&& GetFeatureStatus(FeatureType_Native, "PulseStats_IsReady") == FeatureStatus_Available
+		&& GetFeatureStatus(FeatureType_Native, "RequestManager.Get") == FeatureStatus_Available
+		&& GetFeatureStatus(FeatureType_Native, "PulseStatsJson.PulseStatsJson") == FeatureStatus_Available
+		&& GetFeatureStatus(FeatureType_Native, "PulseStatsJson.Parse") == FeatureStatus_Available;
 }
 
 // Both connections are kept across map changes (the MySQL driver reconnects on its own),
@@ -323,6 +350,7 @@ public void OnClientDisconnect(int client)
 	g_sClientJoinMessage[client]       = "";
 	g_iClientJoinMessageBanned[client] = -1;
 	iUserID[client] = -1;
+	g_iPulseStatsRequest[client] = 0;
 }
 
 //   .d8888b.   .d88888b.  888b     d888 888b     d888        d8888 888b    888 8888888b.   .d8888b.
@@ -1365,6 +1393,18 @@ public Action DelayAnnouncer(Handle timer, any serialClient)
 	if (client == 0 || IsFakeClient(client))
 		return Plugin_Stop;
 
+#if defined _pulsestats_included
+	if (PulseStatsRank_Request(client))
+		return Plugin_Stop;
+#endif
+
+	Hlstatsx_RequestRank(client);
+	return Plugin_Stop;
+}
+
+// Announces the client with their HLstatsX rank, or without a rank when HLstatsX is off or unreachable
+void Hlstatsx_RequestRank(int client)
+{
 	if (g_hCvar_UseHlstatsx.BoolValue == false || g_hHlstatsx_Database == null || g_Hlstatsx_DatabaseState != DatabaseState_Connected)
 	{
 		Announcer(client, -1, true);
@@ -1381,8 +1421,82 @@ public Action DelayAnnouncer(Handle timer, any serialClient)
 		g_hHlstatsx_Database.Format(sQuery, sizeof(sQuery), "SELECT playerId FROM hlstats_PlayerUniqueIds WHERE uniqueId = '%s' AND game = '%s' LIMIT 1", sAuth, sGamecode);
 		g_hHlstatsx_Database.Query(HLX_SQLSelectplayerId, sQuery, iUserID[client]);
 	}
+}
+
+#if defined _pulsestats_included
+// Asks PulseStats for the client's rank, the one the server ranks players by (the same as !top and the website).
+// False when PulseStats is off, absent or not connected, or the request could not be sent: the caller falls back.
+bool PulseStatsRank_Request(int client)
+{
+	if (!g_hCvar_UsePulseStats.BoolValue || !g_bNative_PulseStats || !PulseStats_IsReady())
+		return false;
+
+	char sTarget[32];
+	if (!PulseStats_GetClientId(client, sTarget, sizeof(sTarget)))
+		return false;
+
+	PulseStatsJson request = new PulseStatsJson();
+	request.SetString("type", "rank");
+	request.SetString("entity_type", "player");
+	request.SetString("target_name", sTarget);
+
+	// PulseStats_SendJson closes the request, sent or not
+	int userid = GetClientUserId(client);
+	int requestId = PulseStats_SendJson("get", request, PulseStatsRank_OnReply, userid);
+	if (requestId == 0)
+		return false;
+
+	g_iPulseStatsRequest[client] = requestId;
+
+	DataPack pack;
+	CreateDataTimer(PULSESTATS_RANK_TIMEOUT, PulseStatsRank_Timeout, pack, TIMER_FLAG_NO_MAPCHANGE);
+	pack.WriteCell(userid);
+	pack.WriteCell(requestId);
+	return true;
+}
+
+public void PulseStatsRank_OnReply(int request_id, bool success, const char[] response, any userid)
+{
+	int client = GetClientOfUserId(userid);
+	// The player left, or the timeout already announced them
+	if (client <= 0 || !IsClientInGame(client) || g_iPulseStatsRequest[client] != request_id)
+		return;
+
+	g_iPulseStatsRequest[client] = 0;
+
+	PulseStatsJson reply = success ? PulseStatsJson.Parse(response) : null;
+	PulseStatsJson result = reply != null ? reply.GetObject("data") : null;
+	if (result == null)
+	{
+		// An error or a lost connection: the same as PulseStats being off
+		PulseStats_CloseJson(reply);
+		Hlstatsx_RequestRank(client);
+		return;
+	}
+
+	// position is null for a player who hides their rank and for one with no value yet: no rank for either
+	int iRank = result.GetType("position") == PulseStatsJson_Int ? result.GetInt("position") : -1;
+	PulseStats_CloseJson(reply);
+
+	Announcer(client, iRank > 0 ? iRank : -1, true);
+}
+
+public Action PulseStatsRank_Timeout(Handle timer, DataPack pack)
+{
+	pack.Reset();
+	int client = GetClientOfUserId(pack.ReadCell());
+	int requestId = pack.ReadCell();
+
+	// Already answered, or the player left
+	if (client <= 0 || !IsClientInGame(client) || g_iPulseStatsRequest[client] != requestId)
+		return Plugin_Stop;
+
+	// Too late now: a reply that still comes is ignored
+	g_iPulseStatsRequest[client] = 0;
+	Hlstatsx_RequestRank(client);
 	return Plugin_Stop;
 }
+#endif
 
 public Action Timer_DelayedDBConnect(Handle timer, any data)
 {
