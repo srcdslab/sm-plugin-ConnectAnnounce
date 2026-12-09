@@ -49,6 +49,8 @@ jobs:
           cp -R deps/entwatch/addons/sourcemod/scripting/include/* addons/sourcemod/scripting/include/
           git clone --depth=1 https://github.com/srcdslab/sm-plugin-KnockbackRestrict.git deps/knockbackrestrict
           cp -R deps/knockbackrestrict/addons/sourcemod/scripting/include/* addons/sourcemod/scripting/include/
+          # PulseStats include pinned to a release tag: the default branch may change the API
+          curl -fsSL -o addons/sourcemod/scripting/include/pulsestats.inc https://raw.githubusercontent.com/PulseStats/PulseStats/v1.3.3/sourcemod/scripting/include/pulsestats.inc
 
       - name: Build sourcemod plugin
         working-directory: addons/sourcemod/scripting

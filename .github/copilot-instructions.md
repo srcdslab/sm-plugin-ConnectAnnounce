@@ -7,7 +7,7 @@ This repository contains **ConnectAnnounce**, a SourceMod plugin for Source engi
 ### Key Features
 - Customizable player connection announcements
 - Asynchronous SQL database integration (MySQL/SQLite)
-- Integration with HLStatsX, SourceBans++, EntWatch, KnockbackRestrict, and PlayerManager
+- Integration with HLStatsX, PulseStats, SourceBans++, EntWatch, KnockbackRestrict, and PlayerManager
 - Support for multiple authentication methods (Steam2/3/64, Engine)
 - Threaded queries to prevent server freezing
 - Country detection via GeoIP
@@ -26,7 +26,7 @@ This repository contains **ConnectAnnounce**, a SourceMod plugin for Source engi
 ### GitHub Actions Configuration
 The project uses a native GitHub Actions workflow for dependency management and building:
 - **Config File**: `.github/workflows/ci.yml`
-- **Dependencies**: Cloned at build time via git: MultiColors, PlayerManager, SourceBans++, EntWatch, KnockbackRestrict
+- **Dependencies**: Cloned at build time via git: MultiColors, PlayerManager, SourceBans++, EntWatch, KnockbackRestrict; `pulsestats.inc` downloaded from a pinned PulseStats release tag
 - **Output**: Compiled plugins go to `addons/sourcemod/plugins`
 
 ### Building the Plugin
@@ -122,6 +122,7 @@ Key configuration variables defined in the plugin:
 - `sm_connect_announce`: Enable/disable plugin
 - `sm_connect_announce_storage`: Storage type (sql/local)
 - `sm_connect_announce_hlstatsx`: Enable HLStatsX integration
+- `sm_connect_announce_pulsestats`: Take `{RANK}` from PulseStats (HLStatsX stays the fallback)
 - `sm_connect_announce_query_retry`: SQL retry attempts
 
 ## Integration Points
@@ -131,6 +132,7 @@ Key configuration variables defined in the plugin:
 - **PlayerManager**: Player data management
 - **SourceBans++**: Ban information (`{BANS}`, `{COMMS}`, `{MUTES}`, `{GAGS}`)
 - **HLStatsX**: Player statistics and rankings (`{RANK}`)
+- **PulseStats**: Player rankings (`{RANK}`) through the `pulsestats` library, optional (`#tryinclude <pulsestats>`)
 - **EntWatch**: Entity restrictions (`{EBANS}`)
 - **KnockbackRestrict**: Knockback restrictions (`{KBANS}`)
 
